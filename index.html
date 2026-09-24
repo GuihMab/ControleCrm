@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livro de Agendamentos</title>
+<style>
+:root{--bg:#f3f6f7;--card:#fff;--ink:#1b2a33;--mut:#6b7c87;--line:#d9e1e5;--acc:#0e6b73;--acc2:#e3f1f2;--ok:#1f7a45;--dup:#a2680c;--err:#b3402f;--new:#fff6cf}
+@media(prefers-color-scheme:dark){:root{--bg:#12191d;--card:#1a2329;--ink:#e5edf0;--mut:#8fa1ab;--line:#2c3a42;--acc:#4fb8c2;--acc2:#1d3339;--ok:#5cc98a;--dup:#e0a94a;--err:#ef8b7a;--new:#3a3517}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:18px 14px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:22px;margin:0}
+h2{font-size:16px;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+textarea{width:100%;min-height:110px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);resize:vertical}
+input[type=date],input[type=password]{padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+button{font:inherit;padding:7px 13px;border-radius:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+button.sec{background:transparent;color:var(--acc)}
+button.danger{background:transparent;color:var(--err);border-color:var(--err)}
+button.mini{padding:2px 8px;font-size:13px}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.mut{color:var(--mut);font-size:13px}
+.wrap{overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:6px;margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 9px;text-align:left;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:var(--acc2);z-index:1}
+tr.ok td:last-child{color:var(--ok)}tr.duplicado td:last-child{color:var(--dup)}tr.erro td{color:var(--err)}tr.fora td,tr.existe td{color:var(--mut)}
+tr.novo td{background:var(--new)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.tab{background:transparent;color:var(--ink);border-color:var(--line)}
+.tab.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+#msg{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:90vw;z-index:9}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Livro de Agendamentos</h1>
+  <div class="row" style="margin:0">
+    <span class="mut" id="fName">Nenhuma planilha aberta</span>
+    <button id="bOpen">Importar / abrir planilha</button>
+    <button class="sec" id="bNew">Criar nova</button>
+    <button class="danger" id="bReset">Zerar planilha</button>
+  </div>
+</header>
+<p class="mut" id="fbNote" hidden>Este navegador não grava direto no arquivo: a cada alteração ele baixa a planilha atualizada. Use Chrome ou Edge para gravar direto na planilha escolhida.</p>
+<input type="file" id="fileIn" accept=".xlsx" hidden>
+
+<section>
+  <h2>Colar mensagens do WhatsApp</h2>
+  <textarea id="txt" placeholder="(11) 91234-5678 - Maria Silva - Consulta - Unidade Centro - 25/09 às 14:30 - AG1023"></textarea>
+  <div class="row"><button id="bProc">Processar mensagens</button><span class="mut" id="stProc"></span></div>
+</section>
+
+<section id="secPrev" hidden>
+  <h2>Prévia — confira antes de salvar</h2>
+  <div class="row" style="margin-top:0">
+    <label><input type="checkbox" id="fImp"> Salvar só um período:</label>
+    De <input type="date" id="iDe"> Até <input type="date" id="iAte">
+    <span class="mut">(compara só dia e mês, ignora o ano)</span>
+  </div>
+  <div class="wrap" style="max-height:260px"><table id="tPrev"></table></div>
+  <div class="row"><button id="bSave">Salvar válidos na planilha</button><span class="mut" id="stPrev"></span></div>
+</section>
+
+<section>
+  <h2>Planilha acumulada (ordem crescente por data)</h2>
+  <div class="tabs" id="tabs"></div>
+  <div class="wrap"><table id="tData"></table></div>
+  <div class="row">
+    De <input type="date" id="eDe"> Até <input type="date" id="eAte">
+    <button class="sec" id="bExp">Exportar Excel</button>
+    <span class="mut">Sem datas = exporta tudo.</span>
+  </div>
+</section>
+</main>
+<div id="msg" role="status"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLS = [['data','Data'],['horario','Horário'],['nome','Nome'],['telefone','Telefone'],['tipo','Tipo'],['unidade','Unidade'],['codigo','Código']];
+let DB = {ag: [], dup: []}, tab = 'all', pending = [], newIds = new Set();
+
+/* ---------- planilha no seu computador ---------- */
+const FS = 'showOpenFilePicker' in window;
+let handle = null, fname = '', ready = false, nid = 1;
+const XOPT = {types: [{description: 'Planilha Excel', accept: {'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']}}]};
+$('fbNote').hidden = FS;
+function toast(t) { const m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => m.style.display = 'none', 4500); }
+async function guard(fn) { try { await fn(); } catch (e) { if (e.name !== 'AbortError') toast('Erro: ' + e.message); } }
+const withIds = a => a.map(r => ({...r, id: nid++}));
+const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+let codeMissing = false;
+function fromSheet(ws) {
+  if (!ws) return [];
+  const raw = XLSX.utils.sheet_to_json(ws, {defval: '', raw: false});
+  if (raw.length && !Object.keys(raw[0]).some(k => norm(k) === 'codigo')) codeMissing = true;
+  return raw.map(o => {
+    const m = {}; for (const k in o) m[norm(k)] = o[k];
+    return {...Object.fromEntries(COLS.map(c => [c[0], String(m[norm(c[1])] ?? '').trim()])),
+            compareceu: /^(☑|✔|✓|✅|x|sim|s|yes|true|verdadeiro|1)$/i.test(String(m.compareceu ?? '').trim())};
+  }).filter(r => r.codigo || r.nome);
+}
+function autoTab() { tab = 'all'; } // ao abrir uma planilha, mostra todos os agendamentos
+function opened(name) { fname = name; ready = true; newIds.clear(); $('fName').textContent = name; autoTab(); renderData(); }
+function loadBuffer(buf, name) {
+  const wb = XLSX.read(buf, {type: 'array'});
+  const isDup = n => norm(n) === 'duplicados', read = names => withIds(names.flatMap(n => fromSheet(wb.Sheets[n])));
+  codeMissing = false;
+  DB = {ag: read(wb.SheetNames.filter(n => !isDup(n))), dup: read(wb.SheetNames.filter(isDup))};
+  opened(name);
+  toast(codeMissing ? 'Atenção: não achei a coluna "Código" nessa planilha, então não dá para checar repetidos. Confira o cabeçalho.'
+                    : `Planilha aberta: ${DB.ag.length} agendamento(s), ${DB.dup.length} duplicado(s).`);
+}
+const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+function toBook(d, full = true) { // 12 abas (só o nome do mês, vazias ou não) + Duplicados; cada ano = uma planilha
+  const HB = COLS.map(c => c[1]);
+  const sheet = (a, att = true) => {
+    const H = att ? [...HB, 'Compareceu'] : HB;
+    if (!a.length) return XLSX.utils.aoa_to_sheet([H]);
+    return XLSX.utils.json_to_sheet(a.map(r => ({...Object.fromEntries(COLS.map(c => [c[1], r[c[0]]])),
+      ...(att ? {Compareceu: r.compareceu ? '☑' : '☐'} : {})})), {header: H});
+  };
+  const groups = {}, wb = XLSX.utils.book_new();
+  for (const r of sortRows(d.ag)) (groups[monthOf(r)] = groups[monthOf(r)] || []).push(r);
+  MESES.forEach((n, i) => { if (full || groups[i + 1]) XLSX.utils.book_append_sheet(wb, sheet(groups[i + 1] || []), n); });
+  if (groups[0]) XLSX.utils.book_append_sheet(wb, sheet(groups[0]), 'Sem data');
+  XLSX.utils.book_append_sheet(wb, sheet(sortRows(d.dup), false), 'Duplicados');
+  return wb;
+}
+async function persist(d) { // grava no arquivo escolhido (ou baixa, se o navegador não permitir)
+  const wb = toBook(d);
+  if (!handle) return XLSX.writeFile(wb, fname || 'agendamentos.xlsx');
+  const buf = XLSX.write(wb, {type: 'array', bookType: 'xlsx'});
+  try { const w = await handle.createWritable(); await w.write(buf); await w.close(); }
+  catch (e) { throw new Error('não consegui gravar na planilha. Se ela estiver aberta no Excel, feche e tente de novo. (' + e.message + ')'); }
+}
+async function pick(create) {
+  if (!FS) {
+    if (!create) return $('fileIn').click();
+    handle = null; DB = {ag: [], dup: []}; return opened('agendamentos.xlsx');
+  }
+  if (create) handle = await showSaveFilePicker({...XOPT, suggestedName: 'agendamentos.xlsx'});
+  else [handle] = await showOpenFilePicker(XOPT);
+  await handle.requestPermission({mode: 'readwrite'});
+  if (create) { DB = {ag: [], dup: []}; await persist(DB); opened(handle.name); }
+  else loadBuffer(await (await handle.getFile()).arrayBuffer(), handle.name);
+}
+$('bOpen').onclick = () => guard(() => pick(false));
+$('bNew').onclick = () => guard(() => pick(true));
+$('fileIn').onchange = e => guard(async () => {
+  const f = e.target.files[0]; if (f) { handle = null; loadBuffer(await f.arrayBuffer(), f.name); } e.target.value = '';
+});
+
+/* ---------- leitura das mensagens ---------- */
+const PHONE = /\(\d{2}\)\s*\d{4,5}-?\d{4}/, PHONE0 = /^\(\d{2}\)\s*\d{4,5}-?\d{4}/;
+const TS1 = /^\[\s*\d{1,2}[:.]\d{2}(?::\d{2})?\s*,?\s*\d{1,2}\/\d{1,2}\/\d{2,4}\s*\]\s*[^:]{0,40}:\s*/;
+const TS2 = /^\d{1,2}\/\d{1,2}\/\d{2,4},?\s*\d{1,2}[:.]\d{2}(?::\d{2})?\s*[-–]\s*[^:]{0,40}:\s*/;
+const SEP = /^(HOJE|ONTEM|TODAY|YESTERDAY|\d{1,2}\s+de\s+\w+\s+de\s+\d{4})\s*$/i;
+
+function clean(raw) {
+  const out = [];
+  for (let l of raw.split('\n')) {
+    l = l.trim(); if (!l || SEP.test(l)) continue;
+    l = l.replace(TS1, '').replace(TS2, '').trim(); if (!l) continue;
+    if (PHONE0.test(l) || !out.length) out.push(l); else out[out.length - 1] += ' ' + l;
+  }
+  return out;
+}
+function parseLine(line) {
+  const p = line.split(/\s-\s/).map(s => s.trim()).filter(Boolean);
+  if (p.length < 6) return {ok: false, raw: line, erro: `Esperava 6 campos separados por " - ", encontrei ${p.length}`};
+  if (!PHONE.test(p[0])) return {ok: false, raw: line, erro: `Telefone não reconhecido: "${p[0]}"`};
+  const m = p[4].match(/^(.*?)\s+(?:as|às)\s+(.*)$/i);
+  return {ok: true, telefone: p[0], nome: p[1], tipo: p[2], unidade: p[3],
+          data: m ? m[1].trim() : p[4], horario: m ? m[2].trim() : '', codigo: p.slice(5).join(' - ')};
+}
+function isoDate(str) { // "25/09" ou "25/09/2026" -> "2026-09-25" (completa o ano quando falta)
+  const m = (str || '').match(/(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?/); if (!m) return null;
+  const d = +m[1], mo = +m[2], today = new Date(); let y;
+  if (m[3]) { y = +m[3]; if (y < 100) y += 2000; }
+  else { y = today.getFullYear(); if ((new Date(y, mo - 1, d) - today) / 864e5 < -30) y++; }
+  const t = new Date(y, mo - 1, d);
+  if (t.getMonth() !== mo - 1 || t.getDate() !== d) return null;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+function minutes(h) { const m = (h || '').match(/(\d{1,2})[:h](\d{2})?/); return m ? (+m[1]) * 60 + (+(m[2] || 0)) : 0; }
+const sortRows = a => [...a].sort((x, y) => (isoDate(x.data) || '9999').localeCompare(isoDate(y.data) || '9999') || minutes(x.horario) - minutes(y.horario) || x.id - y.id);
+const monthOf = r => { const iso = isoDate(r.data); return iso ? +iso.slice(5, 7) : 0; }; // 0 = sem data
+const ck = c => String(c ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+function inPeriod(iso, de, ate) { // compara só mês-dia
+  if (!iso) return false; if (!de && !ate) return true;
+  const k = iso.slice(5), a = de && de.slice(5), b = ate && ate.slice(5);
+  if (a && b) return a <= b ? (k >= a && k <= b) : (k >= a || k <= b);
+  return a ? k >= a : k <= b;
+}
+
+/* ---------- prévia ---------- */
+function process() {
+  pending = clean($('txt').value).map(parseLine);
+  $('secPrev').hidden = !pending.length;
+  $('stProc').textContent = pending.length + ' linha(s) lida(s)';
+  renderPrev();
+}
+function renderPrev() {
+  const use = $('fImp').checked, de = use && $('iDe').value, ate = use && $('iAte').value, bad = use && (!de || !ate);
+  const known = new Set([...DB.ag, ...DB.dup].map(r => ck(r.codigo))), seen = new Set(), n = {ok: 0, duplicado: 0, existe: 0, fora: 0};
+  let h = '<tr><th>#</th>' + COLS.map(c => `<th>${c[1]}</th>`).join('') + '<th>Status</th></tr>';
+  pending.forEach((r, i) => {
+    if (!r.ok) { h += `<tr class="erro"><td>${i + 1}</td><td colspan="7">${esc(r.raw)}</td><td>${esc(r.erro)}</td></tr>`; return; }
+    const k = ck(r.codigo);
+    r.status = (de && ate) && !inPeriod(isoDate(r.data), de, ate) ? 'fora' : known.has(k) ? 'existe' : seen.has(k) ? 'duplicado' : 'ok';
+    if (r.status !== 'fora') seen.add(k);
+    n[r.status]++;
+    h += `<tr class="${r.status}"><td>${i + 1}</td>` + COLS.map(c => `<td>${esc(r[c[0]])}</td>`).join('') +
+         `<td>${{ok: 'novo', duplicado: 'repetido na colagem', existe: 'já na planilha', fora: 'fora do período'}[r.status]}</td></tr>`;
+  });
+  $('tPrev').innerHTML = h;
+  $('stPrev').textContent = `${n.ok} nova(s), ${n.duplicado} repetida(s) na colagem, ${n.existe} já na planilha (serão ignoradas)` + (n.fora ? `, ${n.fora} fora do período` : '') + (bad ? ' — preencha De e Até com datas válidas (setembro só vai até 30)' : '');
+}
+
+/* ---------- salvar ---------- */
+$('bSave').onclick = () => guard(async () => {
+  if (!ready) return toast('Abra ou crie uma planilha primeiro.');
+  if ($('fImp').checked && (!$('iDe').value || !$('iAte').value)) return toast('Filtro de período incompleto: preencha De e Até com datas válidas (setembro só vai até 30) ou desmarque o filtro.');
+  const rows = pending.filter(r => r.ok && (r.status === 'ok' || r.status === 'duplicado'));
+  const jaTem = pending.filter(r => r.ok && r.status === 'existe').length;
+  if (!rows.length) return toast(jaTem ? `Nada a salvar: as ${jaTem} mensagem(ns) já estão na planilha.` : 'Nada para salvar: processe mensagens válidas primeiro.');
+  const d = {ag: [...DB.ag], dup: [...DB.dup]}, known = new Set([...d.ag, ...d.dup].map(r => ck(r.codigo))), added = [];
+  let salvos = 0, duplicados = 0;
+  for (const r of rows) {
+    const k = ck(r.codigo), isDup = known.has(k); known.add(k);
+    const row = {id: nid++, ...Object.fromEntries(COLS.map(c => [c[0], r[c[0]]])), compareceu: false};
+    (isDup ? d.dup : d.ag).push(row); added.push(row.id); isDup ? duplicados++ : salvos++;
+  }
+  await persist(d);
+  DB = d; newIds = new Set(added);
+  const left = pending.filter(r => r.ok && r.status === 'fora').map(r => r.raw);
+  $('txt').value = left.join('\n'); pending = []; $('secPrev').hidden = true; $('stProc').textContent = '';
+  const first = d.ag.find(r => newIds.has(r.id)); if (!first) tab = 'dup'; else if (tab !== 'all') tab = 'm' + monthOf(first); renderData();
+  document.querySelector('#tData tr.novo')?.scrollIntoView({block: 'center'});
+  toast(`${salvos} agendamento(s) salvo(s), ${duplicados} repetido(s) na colagem enviado(s) para Duplicados` + (jaTem ? `, ${jaTem} já estavam na planilha e foram ignorado(s).` : '.'));
+});
+
+/* ---------- planilha acumulada ---------- */
+function renderData() {
+  const cnt = {}; DB.ag.forEach(r => cnt[monthOf(r)] = (cnt[monthOf(r)] || 0) + 1);
+  const tabs = [['all', 'Todos', DB.ag.length], ...MESES.map((n, i) => ['m' + (i + 1), n, cnt[i + 1] || 0]), ...(cnt[0] ? [['m0', 'Sem data', cnt[0]]] : []), ['dup', 'Duplicados', DB.dup.length]];
+  $('tabs').innerHTML = tabs.map(([k, n, c]) => `<button class="tab${k === tab ? ' on' : ''}" data-t="${k}">${n} (${c})</button>`).join('');
+  const att = tab !== 'dup', rows = sortRows(tab === 'dup' ? DB.dup : tab === 'all' ? DB.ag : DB.ag.filter(r => monthOf(r) === +tab.slice(1)));
+  $('tData').innerHTML = '<tr>' + COLS.map(c => `<th>${c[1]}</th>`).join('') + (att ? '<th>Compareceu</th>' : '') + '<th></th></tr>' +
+    (rows.map(r => `<tr class="${newIds.has(r.id) ? 'novo' : ''}">` + COLS.map(c => `<td>${esc(r[c[0]])}</td>`).join('') +
+      (att ? `<td><input type="checkbox" data-att="${r.id}" aria-label="Compareceu" ${r.compareceu ? 'checked' : ''}></td>` : '') +
+      `<td><button class="danger mini" data-id="${r.id}">Remover</button></td></tr>`).join('') ||
+      '<tr><td colspan="9" class="mut">Nenhum registro nesta aba. Importe uma planilha ou cole mensagens acima e salve.</td></tr>');
+}
+$('tabs').onclick = e => { const t = e.target.dataset?.t; if (t) { tab = t; renderData(); } };
+$('tData').onclick = e => {
+  const id = +e.target.dataset?.id; if (!id || !confirm('Remover este registro?')) return;
+  const k = tab === 'dup' ? 'dup' : 'ag';
+  guard(async () => { const d = {...DB, [k]: DB[k].filter(r => r.id !== id)}; await persist(d); DB = d; renderData(); });
+};
+$('tData').onchange = e => { // marcou/desmarcou "Compareceu": grava na planilha na hora
+  const id = +e.target.dataset?.att; if (!id) return;
+  const box = e.target, v = box.checked;
+  guard(async () => {
+    const d = {...DB, ag: DB.ag.map(r => r.id === id ? {...r, compareceu: v} : r)};
+    try { await persist(d); } catch (err) { box.checked = !v; throw err; }
+    DB = d; toast(v ? 'Presença marcada e salva na planilha.' : 'Presença desmarcada e salva na planilha.');
+  });
+};
+
+/* ---------- zerar planilha ---------- */
+$('bReset').onclick = () => guard(async () => {
+  if (!ready) return toast('Abra ou crie uma planilha primeiro.');
+  const t = prompt('Isso apaga TODOS os agendamentos e duplicados da planilha aberta, sem volta.\nPara confirmar, digite APAGAR:');
+  if (t !== 'APAGAR') return t !== null && toast('Cancelado: a palavra digitada não foi APAGAR.');
+  const d = {ag: [], dup: []}; await persist(d); DB = d; newIds.clear(); renderData(); toast('Planilha zerada. Pode recomeçar.');
+});
+
+/* ---------- exportar Excel ---------- */
+$('bExp').onclick = () => {
+  const de = $('eDe').value, ate = $('eAte').value;
+  if (!de !== !ate) return toast('Preencha as duas datas (De e Até) ou deixe as duas vazias para exportar tudo. Setembro só vai até 30.');
+  const all = !de, ag = DB.ag.filter(r => all || inPeriod(isoDate(r.data), de, ate));
+  if (!ag.length && !(all && DB.dup.length)) return toast('Nenhum agendamento nesse período.');
+  XLSX.writeFile(toBook({ag, dup: all ? DB.dup : []}, all), all ? 'agendamentos.xlsx' : `agendamentos_${de}_a_${ate}.xlsx`);
+};
+
+$('bProc').onclick = process;
+['fImp', 'iDe', 'iAte'].forEach(id => $(id).addEventListener('change', () => pending.length && renderPrev()));
+renderData();
+</script>
+</body>
+</html>
